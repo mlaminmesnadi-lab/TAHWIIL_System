@@ -58,7 +58,7 @@ def run_true_tahwil_agent(patient_data: dict) -> str:
     )
 
     # تحديد حد أقصى للخطوات لمنع الحلقات التكرارية اللانهائية
-    max_steps = 5
+    max_steps = 4
     step = 0
 
     # حلقة استدعاء الأدوات وتمرير نتائجها للنموذج
