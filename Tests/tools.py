@@ -1,4 +1,4 @@
-CALCULATE_NEWS2_SCHEM = {
+CALCULATE_NEWS2_SCHEMA = {
     'type': 'function',
     'function': {
         'name': 'calculate_NEWS2',
