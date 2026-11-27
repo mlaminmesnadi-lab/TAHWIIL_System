@@ -12,7 +12,7 @@ def calculate_NEWS2(
     on_oxygen: bool = False,
 ) -> dict:
     """
-    Calculate the NEWS2 clinical early-warning score and return a structured dictionary.
+    Calculate the NEWS2 clinical early-warning score using upper-bound chains and return a dict.
     """
     # التحقق من صحة نوع ومجال العلامات الحيوية لمنع القيم المستحيلة
     if isinstance(heart_rate, bool) or not isinstance(heart_rate, int) or not (10 <= heart_rate <= 300):
@@ -38,17 +38,19 @@ def calculate_NEWS2(
 
     temp_val = float(temperature)
 
-    # حساب نقاط معدل التنفس (Respiratory Rate)
-    if respiratory_rate <= 8 or respiratory_rate >= 25:
+    # سلسلة حدود عليا لمعدل التنفس (Respiratory Rate)
+    if respiratory_rate <= 8:
         rr_score = 3
-    elif 21 <= respiratory_rate <= 24:
-        rr_score = 2
-    elif 9 <= respiratory_rate <= 11:
+    elif respiratory_rate <= 11:
         rr_score = 1
-    else:
+    elif respiratory_rate <= 20:
         rr_score = 0
+    elif respiratory_rate <= 24:
+        rr_score = 2
+    else:
+        rr_score = 3
 
-    # حساب نقاط تشبع الأكسجين (Oxygen Saturation)
+    # سلسلة حدود عليا لتشبع الأكسجين (Oxygen Saturation)
     if oxygen_saturation <= 91:
         spo2_score = 3
     elif oxygen_saturation <= 93:
@@ -58,33 +60,39 @@ def calculate_NEWS2(
     else:
         spo2_score = 0
 
-    # حساب نقاط الأكسجين الإضافي عند الحاجة لأكسجين إضافي (+2)
+    # نقاط الأكسجين الإضافي (+2 عند الحاجة لأكسجين إضافي)
     oxygen_score = 2 if on_oxygen else 0
 
-    # حساب نقاط ضغط الدم الانقباضي (Systolic BP)
-    if systolic_bp <= 90 or systolic_bp >= 220:
+    # سلسلة حدود عليا لضغط الدم الانقباضي (Systolic BP)
+    if systolic_bp <= 90:
         sbp_score = 3
-    elif 91 <= systolic_bp <= 100:
+    elif systolic_bp <= 100:
         sbp_score = 2
-    elif 101 <= systolic_bp <= 110:
+    elif systolic_bp <= 110:
         sbp_score = 1
-    else:
+    elif systolic_bp <= 219:
         sbp_score = 0
-
-    # حساب نقاط نبضات القلب مع جعل نطاق 111-130 يساوي نقطتين
-    if heart_rate <= 40 or heart_rate >= 131:
-        hr_score = 3
-    elif 111 <= heart_rate <= 130:
-        hr_score = 2
-    elif 41 <= heart_rate <= 50 or 91 <= heart_rate <= 110:
-        hr_score = 1
     else:
-        hr_score = 0
+        sbp_score = 3
 
-    # حساب نقاط الوعي (0 للحالة A و3 لبقية الحالات المسموحة)
+    # سلسلة حدود عليا لنبضات القلب مع ضبط 111-130 على نقطتين
+    if heart_rate <= 40:
+        hr_score = 3
+    elif heart_rate <= 50:
+        hr_score = 1
+    elif heart_rate <= 90:
+        hr_score = 0
+    elif heart_rate <= 110:
+        hr_score = 1
+    elif heart_rate <= 130:
+        hr_score = 2
+    else:
+        hr_score = 3
+
+    # نقاط مستوى الوعي (0 للحالة A و3 لبقية الحالات المسموحة)
     consciousness_score = 0 if norm_consciousness == "A" else 3
 
-    # حساب نقاط الحرارة باستخدام حدود متصلة لتفادي أي فجوات مثل 36.05
+    # سلسلة حدود عليا لدرجة الحرارة لتفادي أي فجوات مثل 36.05
     if temp_val <= 35.0:
         temp_score = 3
     elif temp_val <= 36.0:
