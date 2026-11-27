@@ -38,7 +38,7 @@ def calculate_NEWS2(
 
     temp_val = float(temperature)
 
-    # سلسلة حدود عليا لمعدل التنفس (Respiratory Rate)
+    # (Respiratory Rate)
     if respiratory_rate <= 8:
         rr_score = 3
     elif respiratory_rate <= 11:
