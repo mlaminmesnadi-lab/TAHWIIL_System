@@ -1,8 +1,8 @@
 import json
+import traceback
 from agent00 import run_true_tahwil_agent  
-from hospitals_db import HOSPITALS_DATABASE
-
-
+# ملاحظة: لم نعد بحاجة لاستيراد HOSPITALS_DATABASE هنا في main.py 
+# لأن أداة select_best_hospital هي من ستتولى قراءة ملف المستشفيات بنفسها في الخلفية.
 
 # 2. تعريف عينة بيانات المريض التجريبي
 sample_patient_data = {
@@ -31,13 +31,15 @@ if __name__ == "__main__":
     print(f"Managing the patient's condition: {sample_patient_data['patient_id']}...\n")
     
     try:
-        # استدعاء الوكيل مع تمرير المتغيرين المعرفين أعلاه بوضوح
-        final_report = run_true_tahwil_agent(sample_patient_data, HOSPITALS_DATABASE)
+        # التعديل هنا: تمرير sample_patient_data فقط بدون HOSPITALS_DATABASE
+        final_report = run_true_tahwil_agent(sample_patient_data)
         
         print("\n--- Final Agent Report ---")
         print(final_report)
         print("----------------------------")
         
     except Exception as e:
-        print(f"⚠️ An error occurred while running the proxy: {e}")
-        print("Ensure that the Ollama service is running locally and that the llama3.1 model is loaded and available.")
+        print(f"⚠️ An error occurred while running the agent: {e}")
+        print("Detailed Traceback for debugging:")
+        # طباعة التتبع البرمجي كاملاً لمعرفة مصدر أي خطأ بدقة (ملاحظة الأستاذ)
+        traceback.print_exc()

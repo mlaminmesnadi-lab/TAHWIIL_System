@@ -96,8 +96,7 @@ def calculate_NEWS2(
 
 def load_and_validate_hospitals(file_path: str) -> list:
     """
-    دالة لتحميل بيانات المستشفيات من ملف JSON وتطبيق برمجية دفاعية صارمة
-    للتحقق من سلامة وصحة البيانات قبل اعتمادها في النظام.
+   A function to load hospital data from a JSON file, implementing rigorous defensive programming to verify the integrity and validity of the data before it is accepted into the system.
     """
     
     # 1. التحقق من وجود الملف فعلياً في مسار المشروع
@@ -146,11 +145,11 @@ def load_and_validate_hospitals(file_path: str) -> list:
 
 def select_best_hospital(required_specialty: str, hospitals_data: list) -> str:
     """
-    دالة اختيار المستشفى الأنسب بناءً على:
-    1. توفر التخصص المطلوب.
-    2. وجود أسرّة شاغرة (> 0).
-    3. تطبيق قاعدة الترتيب: أقصر زمن نقل أولاً، ثم الأكثر أسرّة في حال التساوي.
-    4. إن لم يوجد مستشفى مناسب، تُعيد عبارة "لا يوجد" بوضوح دون اختلاق أي اختيار.
+    A function to select the most appropriate hospital based on the following criteria:
+    1. Availability of the required specialty. 
+    2. Presence of vacant beds (> 0). 
+    3. Application of a ranking rule: prioritize the shortest transport time; in the event of a tie, prioritize the hospital with the highest number of available beds. 
+    4. If no suitable hospital is found, the function must explicitly return "None" (or "لا يوجد"), without fabricating any selection.
     """
     
     suitable_hospitals = []  # قائمة مؤقتة لتخزين المستشفيات التي تطابق الشروط
@@ -177,7 +176,7 @@ def select_best_hospital(required_specialty: str, hospitals_data: list) -> str:
 
     # الشرط الرابع: إذا كانت قائمة الترشيح فارغة تماماً (لا توجد أسرّة أو تخصصات متاحة)
     if not suitable_hospitals:
-        return "لا يوجد"
+        return "There is no"
 
     # الشرط الثالث: اختيار الأفضل باستخدام مفتاح مزدوج في الترتيب (أقصر زمن نقل، ثم الأكبر أسرّة)
     best_match = min(

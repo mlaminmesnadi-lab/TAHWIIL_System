@@ -1,4 +1,4 @@
-calculate_NEWS2 = {
+CALCULATE_NEWS2_SCHEMA = {
     'type': 'function',
     'function': {
         'name': 'calculate_NEWS2',
@@ -29,6 +29,10 @@ calculate_NEWS2 = {
                 'consciousness': {
                     'type': 'string',
                     'description': 'Level of consciousness(V: Voice, P: Pain, U: Unresponsive)'
+                },
+                'on_oxygen': {
+                    'type': 'boolean',
+                    'description': 'Whether the patient is receiving supplemental oxygen (adds 2 points in NEWS2)'
                 }
             },
             'required': [
@@ -44,26 +48,7 @@ calculate_NEWS2 = {
 }
 
 
-load_and_validate_hospitals = {
-    'type': 'function',
-    'function': {
-        'name': 'load_and_validate_hospitals',
-        'description': 'Reading the JSON file for the hospital database and verifying the integrity and validity of its data structure before using it in routing operations.' ,
-        'parameters': {
-            'type': 'object',
-            'properties': {
-                'file_path': {
-                    'type': 'string',
-                    'description':'Path to the JSON file for the hospital database (e.g., hospitals.json)'
-                }
-            },
-            'required': ['file_path'],
-        },
-    },
-}
-
-
-select_best_hospital = {
+SELECT_BEST_HOSPITAL_SCHEMA = {
     'type': 'function',
     'function': {
         'name': 'select_best_hospital',
@@ -83,41 +68,16 @@ select_best_hospital = {
                     }
                 }
             },
-            'required': ['required_specialty', 'hospitals_data'],
+            'required': ['required_specialty'],
         },
     },
 }
 
 
-simulate_baseline_phone_polling = {
-    'type': 'function',
-    'function': {
-        'name': 'simulate_baseline_phone_polling',
-        'description': 'Simulating the traditional sequential telephone-based process in hospitals to calculate the total time elapsed (call durations + transfer time) required to secure an available bed.',
-        'parameters': {
-            'type': 'object',
-            'properties': {
-                'hospitals_data': {
-                    'type': 'array',
-                    'description': 'List of hospitals to be visited in sequence',
-                    'items': {
-                        'type': 'object'
-                    }
-                },
-                'required_specialty': {
-                    'type': 'string',
-                    'description': 'The medical specialty to be examined (e.g., ICU or Emergency)'
-                }
-            },
-            'required': ['hospitals_data', 'required_specialty'],
-        },
-    },
-}
+
 
 # تعريف قائمة المخططات الشاملة لجميع الأدوات لاستخدامها مباشرة في وكيل Ollama
 tools_definitions = [
-    calculate_NEWS2,
-    load_and_validate_hospitals,
-    select_best_hospital,
-    simulate_baseline_phone_polling
+    CALCULATE_NEWS2_SCHEMA,
+    SELECT_BEST_HOSPITAL_SCHEMA,
 ]
