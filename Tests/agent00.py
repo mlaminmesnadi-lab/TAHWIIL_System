@@ -4,7 +4,10 @@ from tools import tools_definitions
 from functions import calculate_NEWS2, select_best_hospital
 
 # ربط أسماء الأدوات بالدوال البرمجية الحقيقية المستوردة من functions.py
-
+FUNCTION_REGISTRY = {
+    "calculate_NEWS2": calculate_NEWS2,
+    "select_best_hospital": select_best_hospital,
+}
 
 # استخراج أسماء الأدوات المصرّح بها فقط من tools_definitions
 REGISTERED_TOOL_NAMES = {
