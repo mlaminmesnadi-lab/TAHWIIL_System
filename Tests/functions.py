@@ -1,4 +1,3 @@
-from hospitals_db import HOSPITALS_DATABASE
 import json
 import os
 
@@ -194,18 +193,18 @@ def load_and_validate_hospitals(file_path: str) -> list:
     return data
 
 # مسار ملف بيانات المستشفيات الافتراضي الذي تقرأه الأداة بنفسها
-DEFAULT_HOSPITALS_FILE = os.environ.get("TAHWIL_HOSPITALS_FILE", "hospitals.json")
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+DEFAULT_HOSPITALS_FILE = os.environ.get(
+    "TAHWIL_HOSPITALS_FILE",
+    os.path.join(_REPO_ROOT, "data", "hospitals.json"),
+)
+
 
 def _load_default_hospitals_data() -> list:
     """
     Load and validate hospital records directly from the configured data source.
     """
-    # التحقق من وجود ملف البيانات وقراءته عبر دالة التحقق الشامل أولاً
-    if os.path.exists(DEFAULT_HOSPITALS_FILE):
-        return load_and_validate_hospitals(DEFAULT_HOSPITALS_FILE)
-
-    # الرجوع إلى قاعدة البيانات الداخلية إذا لم يكن ملف JSON موجوداً بعد
-    return HOSPITALS_DATABASE
+    return load_and_validate_hospitals(DEFAULT_HOSPITALS_FILE)
 
 
 def select_best_hospital(required_specialty: str, hospitals_data: list | None = None) -> dict:
