@@ -59,13 +59,6 @@ SELECT_BEST_HOSPITAL_SCHEMA = {
                 'required_specialty': {
                     'type': 'string',
                     'description': 'The medical specialty required for the case (e.g., ICU, Emergency, or Cardiology)'
-                },
-                'hospitals_data': {
-                    'type': 'array',
-                    'description': 'List of hospital data available for searching',
-                    'items': {
-                        'type': 'object'
-                    }
                 }
             },
             'required': ['required_specialty'],

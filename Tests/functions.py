@@ -208,15 +208,17 @@ def _load_default_hospitals_data() -> list:
     return HOSPITALS_DATABASE
 
 
-def select_best_hospital(required_specialty: str, hospitals_data: list) -> str:
+def select_best_hospital(required_specialty: str, hospitals_data: list | None = None) -> dict:
     """
     A function to select the most appropriate hospital based on the following criteria:
     1. Availability of the required specialty. 
     2. Presence of vacant beds (> 0). 
     3. Application of a ranking rule: prioritize the shortest transport time; in the event of a tie, prioritize the hospital with the highest number of available beds. 
-    4. If no suitable hospital is found, the function must explicitly return "None" (or "لا يوجد"), without fabricating any selection.
+    4. If no suitable hospital is found, return {"status": "not_found"} without fabricating any selection.
     """
-    
+    if hospitals_data is None:
+        hospitals_data = _load_default_hospitals_data()
+
     suitable_hospitals = []  # قائمة مؤقتة لتخزين المستشفيات التي تطابق الشروط
 
     # 1. المرور على قائمة المستشفيات المتاحة
@@ -236,12 +238,12 @@ def select_best_hospital(required_specialty: str, hospitals_data: list) -> str:
                     "ward": required_specialty,
                     "available_beds": available_beds,
                     "transfer_time_minutes": hospital["transfer_time_minutes"],
-                    "updated_at": hospital["updated_at"]
+                    "updated_at": hospital.get("updated_at")
                 })
 
     # الشرط الرابع: إذا كانت قائمة الترشيح فارغة تماماً (لا توجد أسرّة أو تخصصات متاحة)
     if not suitable_hospitals:
-        return "There is no"
+        return {"status": "not_found"}
 
     # الشرط الثالث: اختيار الأفضل باستخدام مفتاح مزدوج في الترتيب (أقصر زمن نقل، ثم الأكبر أسرّة)
     best_match = min(
@@ -249,16 +251,16 @@ def select_best_hospital(required_specialty: str, hospitals_data: list) -> str:
         key=lambda x: (x["transfer_time_minutes"], -x["available_beds"])
     )
 
-    # تغليف النتيجة النهائية الناجحة في هيكل JSON منظم لكي يستهلكه الوكيل الذكي (AI Agent)
-    return json.dumps({
-        "status": "Success",
+    # إرجاع النتيجة النهائية كقاموس منظم موحد
+    return {
+        "status": "success",
         "selected_hospital": best_match["hospital_name"],
         "city": best_match["city"],
         "ward": best_match["ward"],
         "available_beds": best_match["available_beds"],
         "transfer_time_minutes": best_match["transfer_time_minutes"],
-        "updated_at": best_match["updated_at"]
-    }, ensure_ascii=False)  # لضمان بقاء الحروف والأصوات العربية واضحة دون أي تشفير
+        "updated_at": best_match["updated_at"],
+    }
 
 #:::::::::::::::::: دالة محاكاة الطريقة التقليدية لنقل المرضى :::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
 # نفرض ان كل مكالمة لمستشفى تستغرق 2 دقائق :
