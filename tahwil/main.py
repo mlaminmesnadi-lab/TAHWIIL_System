@@ -1,6 +1,6 @@
 import json
 import traceback
-from agent00 import run_true_tahwil_agent  
+from tahwil.agent00 import run_true_tahwil_agent  
 # ملاحظة: لم نعد بحاجة لاستيراد HOSPITALS_DATABASE هنا في main.py 
 # لأن أداة select_best_hospital هي من ستتولى قراءة ملف المستشفيات بنفسها في الخلفية.
 

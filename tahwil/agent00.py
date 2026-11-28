@@ -1,7 +1,7 @@
 import json
 import ollama
-from tools import tools_definitions
-from functions import calculate_NEWS2, select_best_hospital
+from tahwil.tools import tools_definitions
+from tahwil.functions import calculate_NEWS2, select_best_hospital
 
 # ربط أسماء الأدوات بالدوال البرمجية الحقيقية المستوردة من functions.py
 FUNCTION_REGISTRY = {

@@ -1,6 +1,6 @@
 import json
 import pytest
-from functions import load_and_validate_hospitals, select_best_hospital
+from tahwil.functions import load_and_validate_hospitals, select_best_hospital
 
 
 @pytest.fixture
