@@ -182,3 +182,73 @@ def test_supplemental_oxygen_boundaries(value: bool, expected_score: int) -> Non
     kwargs["on_oxygen"] = value
     result = calculate_NEWS2(**kwargs)
     assert result["component_scores"]["supplemental_oxygen"] == expected_score
+
+
+@pytest.mark.parametrize(
+    "temperature, expected_score",
+    [
+        (35.05, 1),
+        (36.05, 0),
+        (38.05, 1),
+        (39.05, 2),
+    ],
+)
+def test_temperature_decimal_values_have_no_gaps(temperature: float, expected_score: int) -> None:
+    """Verify decimal temperatures between integer tenths do not fall through gaps."""
+    kwargs = _base_kwargs()
+    kwargs["temperature"] = temperature
+    result = calculate_NEWS2(**kwargs)
+    assert result["component_scores"]["temperature"] == expected_score
+
+
+def test_single_parameter_three_triggers_low_medium_risk() -> None:
+    """A single 3-point parameter must trigger Low-Medium risk even when total < 5."""
+    kwargs = _base_kwargs()
+    kwargs["heart_rate"] = 131
+    result = calculate_NEWS2(**kwargs)
+    assert result["total_score"] == 3
+    assert result["single_parameter_3_alert"] is True
+    assert result["risk_level"] == "Low-Medium"
+
+
+def test_aggregate_risk_levels_and_critical_case() -> None:
+    """Verify dict return type, Low/Medium/High thresholds, and critical case scoring 14."""
+    normal = calculate_NEWS2(**_base_kwargs())
+    assert isinstance(normal, dict)
+    assert normal["total_score"] == 0
+    assert normal["risk_level"] == "Low"
+
+    medium = calculate_NEWS2(**{**_base_kwargs(), "on_oxygen": True, "heart_rate": 115, "respiratory_rate": 10})
+    assert medium["total_score"] == 5
+    assert medium["risk_level"] == "Medium"
+
+    critical = calculate_NEWS2(
+        heart_rate=120,
+        oxygen_saturation=88,
+        temperature=38.2,
+        systolic_bp=95,
+        respiratory_rate=26,
+        consciousness="V",
+    )
+    assert critical["total_score"] == 14
+    assert critical["risk_level"] == "High"
+
+
+@pytest.mark.parametrize(
+    "bad_override",
+    [
+        {"consciousness": "X"},
+        {"consciousness": ""},
+        {"heart_rate": 500},
+        {"heart_rate": True},
+        {"oxygen_saturation": 105},
+        {"temperature": 10.0},
+        {"systolic_bp": 5},
+        {"respiratory_rate": 0},
+    ],
+)
+def test_invalid_inputs_raise_value_error(bad_override: dict) -> None:
+    """Impossible vital signs and invalid consciousness codes must be rejected."""
+    kwargs = {**_base_kwargs(), **bad_override}
+    with pytest.raises(ValueError):
+        calculate_NEWS2(**kwargs)
