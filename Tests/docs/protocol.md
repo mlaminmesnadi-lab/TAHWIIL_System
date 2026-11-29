@@ -174,27 +174,212 @@ Sent by either party (or triggered on reservation expiry) to abort a pending req
 
 ---
 
-## Message Interaction Flow
+## 9. Transfer States and Allowed Transitions
+
+Each patient transfer (`transfer_id`) follows a strict finite state machine managed by `AGENT-TAHWIL`.
+
+### 9.1 State Definitions
+
+| State | Category | Description | Held Resources |
+| :--- | :--- | :--- | :--- |
+| `DRAFT` | Initial | Patient record (`vitals`, `sbar_context`) assembled and `calculate_NEWS2` computed; awaiting Referring Clinician Sign-Off #1. | None |
+| `REQUESTED` | Waiting | `TRANSFER_REQUEST` dispatched to selected hospital; waiting for `OFFER`, `REFUSAL`, or `CLINICAL_QUESTION`. | None |
+| `CLARIFICATION_PENDING` | Waiting | `CLINICAL_QUESTION` received from target hospital; waiting for referring team's `ANSWER`. | None |
+| `OFFER_RECEIVED` | Waiting | `OFFER` received from target hospital; waiting for `AGENT-TAHWIL` / origin team to lock the bed via `RESERVATION`. | Soft offer (`offer_valid_until`, not yet locked) |
+| `RESERVED` | Waiting | `RESERVATION` active; bed atomically decremented and held until `expires_at` while transport dispatch is finalized. | 1 bed locked (`available_beds -= 1`) |
+| `REROUTING` | Transient | Previous target hospital refused or timed out; `select_best_hospital` is queried excluding failed/exhausted hospitals. | None |
+| `CONFIRMED` | Active / Final | `CONFIRMATION` sent after both human sign-offs; patient dispatched and receiving team committed. | 1 bed committed |
+| `CANCELLED` | Terminal | Transfer aborted via `CANCELLATION` (manual withdrawal, clinical change, or post-confirmation abort); any held bed is released. | None |
+| `EXPIRED` | Terminal | Transfer terminated after a waiting-state timeout when no retry budget or alternative hospital remains; escalated to human coordinator. | None |
+
+### 9.2 Allowed State Transitions
+
+| From State | Event / Trigger | Guard / Condition | To State | Side Effects |
+| :--- | :--- | :--- | :--- | :--- |
+| `DRAFT` | Dispatch transfer | Referring Clinician Sign-Off #1 recorded & `select_best_hospital` returns candidate | `REQUESTED` | Emit `TRANSFER_REQUEST`; start `response_deadline` timer. |
+| `DRAFT` | Abort before send | Manual cancellation before dispatch | `CANCELLED` | Emit `CANCELLATION` (`REQUEST_WITHDRAWN`). |
+| `REQUESTED` | Receive `CLINICAL_QUESTION` | `timestamp <= response_deadline` | `CLARIFICATION_PENDING` | Pause/switch to `answer_due_by` timer. |
+| `REQUESTED` | Receive `OFFER` | Receiving Clinician Sign-Off #2 present & `timestamp <= response_deadline` | `OFFER_RECEIVED` | Start `offer_valid_until` timer. |
+| `REQUESTED` | Receive `REFUSAL` | Valid `refusal_reason_code` from fixed list | `REROUTING` | Mark hospital as refused for this `transfer_id`. |
+| `REQUESTED` | `response_deadline` reached | No `OFFER`/`REFUSAL`/`CLINICAL_QUESTION` received | `REROUTING` | Emit `CANCELLATION` (`REQUEST_WITHDRAWN` or timeout log); mark hospital unresponsive. |
+| `REQUESTED` | Send `CANCELLATION` | Origin withdraws request | `CANCELLED` | Emit `CANCELLATION` (`release_reserved_bed = false`). |
+| `CLARIFICATION_PENDING` | Send `ANSWER` | `timestamp <= answer_due_by` | `REQUESTED` | Resume awaiting `OFFER` or `REFUSAL`; update `vitals`/`NEWS2` if changed. |
+| `CLARIFICATION_PENDING` | `answer_due_by` reached | `is_blocking_decision == true` and no `ANSWER` sent | `REROUTING` | Emit `CANCELLATION`; exclude/re-evaluate target hospital. |
+| `CLARIFICATION_PENDING` | Send `CANCELLATION` | Patient status changed / withdrawn | `CANCELLED` | Emit `CANCELLATION`. |
+| `OFFER_RECEIVED` | Send `RESERVATION` | `timestamp <= offer_valid_until` & atomic bed lock succeeds (`available_beds >= 1`) | `RESERVED` | Decrement `available_beds` by 1; start `expires_at` timer. |
+| `OFFER_RECEIVED` | Bed lock fails (last bed taken) | `available_beds == 0` at reservation commit | `REROUTING` | Receive `REFUSAL` (`NO_AVAILABLE_BEDS`); re-query `select_best_hospital`. |
+| `OFFER_RECEIVED` | `offer_valid_until` reached | Offer expired before reservation | `REROUTING` | Emit `CANCELLATION` on `OFFER`. |
+| `OFFER_RECEIVED` | Send `CANCELLATION` | Origin declines offer | `CANCELLED` | Emit `CANCELLATION` (`ALTERNATIVE_HOSPITAL_SELECTED` or `REQUEST_WITHDRAWN`). |
+| `RESERVED` | Send `CONFIRMATION` | `timestamp <= expires_at` & Sign-Off #1 + Sign-Off #2 verified | `CONFIRMED` | Set `hold_status = "CONFIRMED"`; cancel expiry timer; dispatch transport. |
+| `RESERVED` | `expires_at` reached | No `CONFIRMATION` received before `expires_at` | `REROUTING` | Set `hold_status = "EXPIRED"`; emit `CANCELLATION` (`RESERVATION_EXPIRED`, `release_reserved_bed = true`); increment `available_beds` by 1. |
+| `RESERVED` | Send `CANCELLATION` | Either party aborts (`PATIENT_STABILIZED`, `HOSPITAL_CAPACITY_LOST`, etc.) | `CANCELLED` | Set `hold_status = "RELEASED"`; emit `CANCELLATION` (`release_reserved_bed = true`); increment `available_beds` by 1. |
+| `REROUTING` | Candidate found | Alternative hospital available & `reroute_count < max_reroutes` (default `3`) | `REQUESTED` | Increment `reroute_count`; emit new `TRANSFER_REQUEST`. |
+| `REROUTING` | No candidate / budget exhausted | `select_best_hospital` returns `"There is no"` OR `reroute_count >= max_reroutes` | `EXPIRED` | Escalate immediately to human regional dispatch coordinator. |
+| `CONFIRMED` | Emergency `CANCELLATION` | Pre-arrival abort (`PATIENT_DECEASED`, `TRANSPORT_UNAVAILABLE`, `HOSPITAL_CAPACITY_LOST`) | `CANCELLED` | Emit `CANCELLATION` (`release_reserved_bed = true`); increment `available_beds` by 1. |
+
+### 9.3 State Machine Diagram
+
+```mermaid
+stateDiagram-v2
+    [*] --> DRAFT
+    DRAFT --> REQUESTED : Sign-Off #1 + TRANSFER_REQUEST
+    DRAFT --> CANCELLED : Withdraw
+
+    REQUESTED --> CLARIFICATION_PENDING : CLINICAL_QUESTION
+    CLARIFICATION_PENDING --> REQUESTED : ANSWER
+
+    REQUESTED --> OFFER_RECEIVED : OFFER (Sign-Off #2)
+    REQUESTED --> REROUTING : REFUSAL / Timeout
+    CLARIFICATION_PENDING --> REROUTING : Answer Timeout
+
+    OFFER_RECEIVED --> RESERVED : RESERVATION (atomic lock)
+    OFFER_RECEIVED --> REROUTING : Lock Failed / Offer Timeout
+
+    RESERVED --> CONFIRMED : CONFIRMATION (Both Sign-Offs)
+    RESERVED --> REROUTING : RESERVATION Timeout (Bed Released)
+
+    REROUTING --> REQUESTED : Next Hospital Selected
+    REROUTING --> EXPIRED : No Beds / Max Reroutes
+
+    REQUESTED --> CANCELLED : CANCELLATION
+    CLARIFICATION_PENDING --> CANCELLED : CANCELLATION
+    OFFER_RECEIVED --> CANCELLED : CANCELLATION
+    RESERVED --> CANCELLED : CANCELLATION (Bed Released)
+    CONFIRMED --> CANCELLED : Emergency Abort (Bed Released)
+
+    CONFIRMED --> [*]
+    CANCELLED --> [*]
+    EXPIRED --> [*]
+```
+
+---
+
+## 10. Waiting-State Timeouts
+
+Every waiting state has a strict upper bound anchored to an explicit ISO 8601 message field so no transfer can hang indefinitely.
+
+| Waiting State | Anchor Field | `IMMEDIATE` Timeout | `URGENT` Timeout | `ROUTINE` Timeout | On Timeout Action |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `REQUESTED` | `TRANSFER_REQUEST.response_deadline` | **5 minutes** | **10 minutes** | **20 minutes** | Target hospital marked unresponsive; transfer transitions to `REROUTING` (`reroute_count += 1`). |
+| `CLARIFICATION_PENDING` | `CLINICAL_QUESTION.answer_due_by` | **5 minutes** | **10 minutes** | **15 minutes** | If `is_blocking_decision == true`, cancel pending request and transition to `REROUTING`; if `false`, proceed with available data. |
+| `OFFER_RECEIVED` | `OFFER.offer_valid_until` | **5 minutes** | **10 minutes** | **15 minutes** | Unreserved offer lapses automatically; transition to `REROUTING` (or `CANCELLED` if another offer was chosen). |
+| `RESERVED` | `RESERVATION.expires_at` (`reserved_at + ttl_minutes`) | **15 minutes** | **30 minutes** | **45 minutes** | Set `hold_status = "EXPIRED"`, emit `CANCELLATION` (`cancellation_reason_code = "RESERVATION_EXPIRED"`, `release_reserved_bed = true`), restore `available_beds += 1`, and transition to `REROUTING` (or `EXPIRED` if retries exhausted). |
+
+> [!NOTE]
+> Default `max_reroutes` is **3** (or exhaustion of all eligible hospitals in `HOSPITALS_DATABASE`). Once exhausted, the workflow enters `EXPIRED` and alerts the human regional coordinator for manual override.
+
+---
+
+## 11. Contention Rule: Two Patients Competing for the Last Bed
+
+When `available_beds == 1` in a `(hospital_id, department)` and two concurrent workflows (`T1` and `T2`) target that last bed, the protocol enforces a **deterministic, non-preemptive atomic reservation rule**:
+
+1. **Atomic Lock at `RESERVATION` (Never at `OFFER`)**:
+   - Issuing an `OFFER` does **not** decrement `available_beds`; multiple active offers may temporarily reference the last available bed.
+   - Bed allocation executes inside an atomic compare-and-swap / row-level lock on `(hospital_id, department)` only when processing `RESERVATION`:
+     ```text
+     IF available_beds >= 1:
+         available_beds -= 1
+         create RESERVATION (hold_status = "ACTIVE")
+     ELSE:
+         reject with REFUSAL (refusal_reason_code = "NO_AVAILABLE_BEDS")
+     ```
+2. **Simultaneous Queue Arbitration Order (Before Any `RESERVATION` Is Committed)**:
+   - If two `TRANSFER_REQUEST` / `RESERVATION` attempts enter the hospital's allocation queue within the same arbitration tick, the single remaining bed is awarded strictly in this order:
+     1. **Higher `urgency_priority`**: `IMMEDIATE` > `URGENT` > `ROUTINE`.
+     2. **Critical Single-Parameter Flag**: `news2_assessment.single_parameter_3_alert == true` beats `false`.
+     3. **Higher Clinical Severity**: Higher `news2_assessment.total_score` (integer comparison).
+     4. **FIFO Timestamp**: Earlier `TRANSFER_REQUEST.timestamp` (UTC).
+     5. **Deterministic Tie-Breaker**: Lexicographically smaller `transfer_id`.
+3. **Non-Preemption Once Reserved**:
+   - Once `RESERVATION` transitions to `hold_status = "ACTIVE"` (or `CONFIRMED`), a later-arriving patient—even with a higher NEWS2 score—**cannot** silently evict the held bed.
+   - Preemption requires an explicit human clinician override emitting a `CANCELLATION` (`HOSPITAL_CAPACITY_LOST`) for the displaced patient.
+4. **Outcome for the Losing Patient**:
+   - Immediately receives `REFUSAL` with `refusal_reason_code = "NO_AVAILABLE_BEDS"` and transitions to `REROUTING` to select the next available facility.
+
+---
+
+## 12. The Two Mandatory Human Sign-Offs
+
+While `AGENT-TAHWIL` automates `calculate_NEWS2`, `select_best_hospital`, message routing, and timeout tracking, **two independent human clinician sign-offs** are mandatory safety gates. A transfer cannot reach `CONFIRMED` without both recorded in the audit trail.
+
+| Gate | Sign-Off Role | Transition Gated | Verified Items | Protocol Enforcement |
+| :--- | :--- | :--- | :--- | :--- |
+| **Sign-Off #1 (Origin)** | **Referring Clinician** (Attending Physician at `origin_hospital_id`) | `DRAFT -> REQUESTED` (and re-verified prior to `RESERVED -> CONFIRMED` if vitals changed) | 1. Raw `vitals` and `calculate_NEWS2` score accuracy.<br>2. `sbar_context` clinical summary completeness.<br>3. `required_specialty` and `transport_mode_needed`.<br>4. Patient stability for transit. | `TRANSFER_REQUEST` cannot be dispatched until Sign-Off #1 is logged; any `ANSWER` with `updated_vitals` that raises `risk_level` requires re-confirmation by Sign-Off #1. |
+| **Sign-Off #2 (Destination)** | **Receiving Clinician** (On-call Specialist at receiving `hospital_id`) | `REQUESTED / CLARIFICATION_PENDING -> OFFER_RECEIVED` and `RESERVED -> CONFIRMED` | 1. Clinical acceptance for the target `department`.<br>2. Bed, staffing, and equipment readiness (`offer_conditions`).<br>3. Named receiving contact (`handoff_contact`) and bed assignment (`reserved_bed_label`). | Every `OFFER` requires a non-empty `receiving_clinician`; `CONFIRMATION` requires `confirmed_by` and `handoff_contact` linked to Sign-Off #2. |
+
+---
+
+## 13. Sequence Diagrams
+
+### 13.1 Normal Case (Request → Offer → Reservation → Confirmation)
 
 ```mermaid
 sequenceDiagram
-    participant S as Sending Agent / Origin Hospital
-    participant R as Receiving Hospital Agent
+    autonumber
+    participant Doc1 as Referring Clinician (Origin)
+    participant Agent as AGENT-TAHWIL (Coordinator)
+    participant Hosp2 as Receiving Hospital (H-02)
+    participant Doc2 as Receiving Clinician (H-02)
 
-    S->>R: TRANSFER_REQUEST (patient_id, vitals, NEWS2, SBAR, required_specialty)
-    alt Clarification needed
-        R->>S: CLINICAL_QUESTION (question_id, question_text, answer_due_by)
-        S->>R: ANSWER (question_id, answer_text, updated_vitals?)
-    end
-    alt Cannot accept
-        R->>S: REFUSAL (refusal_reason_code from fixed list)
-    else Can accept
-        R->>S: OFFER (offer_id, available_beds, offer_valid_until)
-        S->>R: RESERVATION (reservation_id, offer_id, ttl_minutes, expires_at)
-        alt Transfer proceeds before expires_at
-            S->>R: CONFIRMATION (confirmation_id, reservation_id, dispatch_time, ETA)
-        else Aborted or expired
-            S->>R: CANCELLATION (target_id, cancellation_reason_code, release_reserved_bed=true)
-        end
+    Doc1->>Agent: Human Sign-Off #1 (Verify vitals, NEWS2, SBAR, transport)
+    Agent->>Hosp2: TRANSFER_REQUEST (patient_id, vitals, news2_assessment, sbar_context, required_specialty)
+    Hosp2->>Doc2: Present clinical summary for review
+    Doc2->>Hosp2: Human Sign-Off #2 (Approve ICU admission)
+    Hosp2->>Agent: OFFER (offer_id, available_beds, receiving_clinician, offer_valid_until)
+    Agent->>Hosp2: RESERVATION (reservation_id, offer_id, ttl_minutes=15, expires_at)
+    Note over Hosp2: Atomic lock: available_beds -= 1<br/>hold_status = ACTIVE
+    Agent->>Hosp2: CONFIRMATION (confirmation_id, reservation_id, confirmed_by, dispatch_time, ETA, handoff_contact)
+    Note over Agent,Hosp2: State = CONFIRMED (Both Sign-Offs logged)
+```
+
+### 13.2 Refusal Then Re-Route (`H-01` Refuses → Re-Route to `H-02`)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Doc1 as Referring Clinician (Origin)
+    participant Agent as AGENT-TAHWIL (Coordinator)
+    participant Hosp1 as Hospital H-01 (EPH Tébessa)
+    participant Hosp2 as Hospital H-02 (CHU Annaba)
+    participant Doc2 as Receiving Clinician (H-02)
+
+    Doc1->>Agent: Human Sign-Off #1
+    Agent->>Hosp1: TRANSFER_REQUEST (required_specialty="ICU", response_deadline)
+    Hosp1-->>Agent: REFUSAL (refusal_reason_code="NO_AVAILABLE_BEDS", department="ICU")
+    Note over Agent: State: REQUESTED -> REROUTING<br/>Exclude H-01, run select_best_hospital
+    Agent->>Hosp2: TRANSFER_REQUEST (transfer_id, required_specialty="ICU", response_deadline)
+    Hosp2->>Doc2: Review case
+    Doc2->>Hosp2: Human Sign-Off #2
+    Hosp2->>Agent: OFFER (offer_id, available_beds=5, offer_valid_until)
+    Agent->>Hosp2: RESERVATION (reservation_id, offer_id, ttl_minutes=15, expires_at)
+    Note over Hosp2: Atomic lock: available_beds 5 -> 4
+    Agent->>Hosp2: CONFIRMATION (confirmation_id, reservation_id, dispatch_time, ETA)
+    Note over Agent,Hosp2: State = CONFIRMED at H-02
+```
+
+### 13.3 Timeout (Reservation Expires → Auto-Release → Re-Route)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Doc1 as Referring Clinician (Origin)
+    participant Agent as AGENT-TAHWIL (Coordinator)
+    participant Hosp1 as Receiving Hospital (H-01)
+    participant Hosp2 as Alternative Hospital (H-02)
+
+    Doc1->>Agent: Human Sign-Off #1
+    Agent->>Hosp1: TRANSFER_REQUEST (urgency_priority="IMMEDIATE")
+    Hosp1->>Agent: OFFER (offer_id="OFF-101", available_beds=2, offer_valid_until)
+    Agent->>Hosp1: RESERVATION (reservation_id="RES-201", ttl_minutes=15, expires_at)
+    Note over Hosp1: Atomic lock: available_beds 2 -> 1<br/>State = RESERVED
+    Note over Agent,Hosp1: Ambulance dispatch delayed; current time > expires_at
+    Agent->>Hosp1: CANCELLATION (target_type="RESERVATION", target_id="RES-201", cancellation_reason_code="RESERVATION_EXPIRED", release_reserved_bed=true)
+    Note over Hosp1: hold_status = EXPIRED<br/>Bed released: available_beds 1 -> 2
+    Note over Agent: State: RESERVED -> REROUTING (reroute_count += 1)
+    alt Alternative hospital available (reroute_count < max_reroutes)
+        Agent->>Hosp2: TRANSFER_REQUEST (new target hospital)
+    else No beds or max_reroutes reached
+        Note over Agent,Doc1: State = EXPIRED -> Escalate to Human Coordinator
     end
 ```
