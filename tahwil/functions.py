@@ -1,93 +1,144 @@
-from hospitals_db import HOSPITALS_DATABASE
+from tahwil.hospitals_db import HOSPITALS_DATABASE
 import json
 import os
 
 def calculate_NEWS2(
-    heart_rate: int, 
-    oxygen_saturation: int, 
-    temperature: float, 
-    systolic_bp: int, 
-    respiratory_rate: int,  
-    consciousness: str      # مستوى الوعي (A : awar, V : Voice, P :Pain, U: Unresponsive)
-) -> str: 
-    
-    score = 0 
-    
-    # 1. تقييم معدل التنفس (Respiratory Rate) 
-    if respiratory_rate <= 8 or respiratory_rate >= 25:
-        score += 3
-    elif 9 <= respiratory_rate <= 11:
-        score += 1
-    elif 12 <= respiratory_rate <= 20:
-        score += 0  # نطاق طبيعي آمن
-    elif 21 <= respiratory_rate <= 24:
-        score += 2
+    heart_rate: int,
+    oxygen_saturation: int,
+    temperature: float,
+    systolic_bp: int,
+    respiratory_rate: int,
+    consciousness: str,
+    on_oxygen: bool = False,
+) -> dict:
+    """
+    Calculate the NEWS2 clinical early-warning score using upper-bound chains and return a dict.
+    """
+    # التحقق من صحة نوع ومجال العلامات الحيوية لمنع القيم المستحيلة
+    if isinstance(heart_rate, bool) or not isinstance(heart_rate, int) or not (10 <= heart_rate <= 300):
+        raise ValueError("Invalid heart_rate value.")
+    if isinstance(oxygen_saturation, bool) or not isinstance(oxygen_saturation, int) or not (0 <= oxygen_saturation <= 100):
+        raise ValueError("Invalid oxygen_saturation value.")
+    if isinstance(temperature, bool) or not isinstance(temperature, (int, float)) or not (20.0 <= float(temperature) <= 45.0):
+        raise ValueError("Invalid temperature value.")
+    if isinstance(systolic_bp, bool) or not isinstance(systolic_bp, int) or not (20 <= systolic_bp <= 300):
+        raise ValueError("Invalid systolic_bp value.")
+    if isinstance(respiratory_rate, bool) or not isinstance(respiratory_rate, int) or not (1 <= respiratory_rate <= 100):
+        raise ValueError("Invalid respiratory_rate value.")
+    if not isinstance(on_oxygen, bool):
+        raise ValueError("Invalid on_oxygen flag; expected boolean.")
 
-    # 2. تقييم تشبع الأكسجين (Oxygen Saturation - Scale 1)
+    # التحقق من مستوى الوعي وقبول القيم المسموحة فقط
+    valid_consciousness = {"A", "C", "V", "P", "U"}
+    norm_consciousness = str(consciousness).strip().upper()
+    if norm_consciousness not in valid_consciousness:
+        raise ValueError(
+            f"Invalid consciousness level '{consciousness}'. Allowed values: {sorted(valid_consciousness)}"
+        )
+
+    temp_val = float(temperature)
+
+    # (Respiratory Rate)
+    if respiratory_rate <= 8:
+        rr_score = 3
+    elif respiratory_rate <= 11:
+        rr_score = 1
+    elif respiratory_rate <= 20:
+        rr_score = 0
+    elif respiratory_rate <= 24:
+        rr_score = 2
+    else:
+        rr_score = 3
+
+    # سلسلة حدود عليا لتشبع الأكسجين (Oxygen Saturation)
     if oxygen_saturation <= 91:
-        score += 3
-    elif 92 <= oxygen_saturation <= 93:
-        score += 2
-    elif 94 <= oxygen_saturation <= 95:
-        score += 1
+        spo2_score = 3
+    elif oxygen_saturation <= 93:
+        spo2_score = 2
+    elif oxygen_saturation <= 95:
+        spo2_score = 1
     else:
-        score += 0  # 96% فأكثر طبيعي
+        spo2_score = 0
 
-    # 3. تقييم مستوى الوعي (Consciousness - AVPU Scale)
-    if consciousness.upper() != "A":
-        score += 3  # (V: Voice, P: Pain, U: Unresponsive)
-    else:
-        score += 0  # تنبه كامل
+    # نقاط الأكسجين الإضافي (+2 عند الحاجة لأكسجين إضافي)
+    oxygen_score = 2 if on_oxygen else 0
 
-    # 4. تقييم درجة الحرارة (Temperature)
-    if temperature <= 35.0:
-        score += 3
-    elif 35.1 <= temperature <= 36.0:
-        score += 1
-    elif 36.1 <= temperature <= 38.0:
-        score += 0  # نطاق طبيعي
-    elif 38.1 <= temperature <= 39.0:
-        score += 1
-    elif temperature >= 39.1:
-        score += 2
-
-    # 5. تقييم ضغط الدم الانقباضي (Systolic Blood Pressure)
+    # سلسلة حدود عليا لضغط الدم الانقباضي (Systolic BP)
     if systolic_bp <= 90:
-        score += 3
-    elif 91 <= systolic_bp <= 100:
-        score += 2
-    elif 101 <= systolic_bp <= 110:
-        score += 1
-    elif 111 <= systolic_bp <= 219:
-        score += 0  # نطاق طبيعي
-    elif systolic_bp >= 220:
-        score += 3
-
-    # 6. تقييم معدل ضربات القلب (Heart Rate)
-    if heart_rate <= 40 or heart_rate >= 131:
-        score += 3
-    elif 41 <= heart_rate <= 50 or 111 <= heart_rate <= 130:
-        score += 1
-    elif 51 <= heart_rate <= 90:
-        score += 0  # نطاق طبيعي
-    elif 91 <= heart_rate <= 110:
-        score += 1
-
-    # 7. تحديد مستوى الخطورة بناءً على المجموع النهائي للنقاط
-    if score >= 7:
-        urgency_level = "Critical Risk (Emergency Escalation Required)"
-    elif score >= 5:
-        urgency_level = "High Risk (Urgent Clinical Review Required)"
-    elif score >= 1:
-        urgency_level = "Low/Medium Risk (Increased Monitoring)"
+        sbp_score = 3
+    elif systolic_bp <= 100:
+        sbp_score = 2
+    elif systolic_bp <= 110:
+        sbp_score = 1
+    elif systolic_bp <= 219:
+        sbp_score = 0
     else:
-        urgency_level = "Normal (Routine Monitoring)"
+        sbp_score = 3
 
-    # إرجاع النتيجة بصيغة JSON
-    return json.dumps({
-        "NEWS2_Score": score, 
-        "emergency_status": urgency_level 
-    })
+    # سلسلة حدود عليا لنبضات القلب مع ضبط 111-130 على نقطتين
+    if heart_rate <= 40:
+        hr_score = 3
+    elif heart_rate <= 50:
+        hr_score = 1
+    elif heart_rate <= 90:
+        hr_score = 0
+    elif heart_rate <= 110:
+        hr_score = 1
+    elif heart_rate <= 130:
+        hr_score = 2
+    else:
+        hr_score = 3
+
+    # نقاط مستوى الوعي (0 للحالة A و3 لبقية الحالات المسموحة)
+    consciousness_score = 0 if norm_consciousness == "A" else 3
+
+    # سلسلة حدود عليا لدرجة الحرارة لتفادي أي فجوات مثل 36.05
+    if temp_val <= 35.0:
+        temp_score = 3
+    elif temp_val <= 36.0:
+        temp_score = 1
+    elif temp_val <= 38.0:
+        temp_score = 0
+    elif temp_val <= 39.0:
+        temp_score = 1
+    else:
+        temp_score = 2
+
+    component_scores = {
+        "respiratory_rate": rr_score,
+        "oxygen_saturation": spo2_score,
+        "supplemental_oxygen": oxygen_score,
+        "systolic_bp": sbp_score,
+        "heart_rate": hr_score,
+        "consciousness": consciousness_score,
+        "temperature": temp_score,
+    }
+
+    total_score = sum(component_scores.values())
+    has_red_flag_3 = any(score == 3 for score in component_scores.values())
+
+    # تحديد مستوى الخطورة مع مراعاة التنبيه عند وجود علامة فردية بدرجة 3
+    if total_score >= 7:
+        risk_level = "High"
+        clinical_response = "Emergency clinical response required"
+    elif total_score >= 5:
+        risk_level = "Medium"
+        clinical_response = "Urgent clinical review required"
+    elif has_red_flag_3:
+        risk_level = "Low-Medium"
+        clinical_response = "Urgent clinical review required due to single 3-point parameter"
+    else:
+        risk_level = "Low"
+        clinical_response = "Ward-based response / routine monitoring"
+
+    # إرجاع النتيجة كقاموس بايثون صريح
+    return {
+        "total_score": total_score,
+        "risk_level": risk_level,
+        "clinical_response": clinical_response,
+        "single_parameter_3_alert": has_red_flag_3,
+        "component_scores": component_scores,
+    }
 
 # /////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////:
 
@@ -141,6 +192,20 @@ def load_and_validate_hospitals(file_path: str) -> list:
 
     # إذا اجتازت البيانات كافة شروط الفحص بنجاح، يتم إرجاعها للاستخدام
     return data
+
+# مسار ملف بيانات المستشفيات الافتراضي الذي تقرأه الأداة بنفسها
+DEFAULT_HOSPITALS_FILE = os.environ.get("TAHWIL_HOSPITALS_FILE", "data/hospitals.json")
+
+def _load_default_hospitals_data() -> list:
+    """
+    Load and validate hospital records directly from the configured data source.
+    """
+    # التحقق من وجود ملف البيانات وقراءته عبر دالة التحقق الشامل أولاً
+    if os.path.exists(DEFAULT_HOSPITALS_FILE):
+        return load_and_validate_hospitals(DEFAULT_HOSPITALS_FILE)
+
+    # الرجوع إلى قاعدة البيانات الداخلية إذا لم يكن ملف JSON موجوداً بعد
+    return HOSPITALS_DATABASE
 
 
 def select_best_hospital(required_specialty: str, hospitals_data: list) -> str:

@@ -1,5 +1,5 @@
 import pytest
-from functions import calculate_NEWS2
+from tahwil.functions import calculate_NEWS2
 
 
 def _base_kwargs() -> dict:

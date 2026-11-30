@@ -1,6 +1,6 @@
 # TAHWIL Inter-Agent Transfer Protocol (`Cycle00`)
 
-This document defines the structured message schemas for the **TAHWIL** medical referral and patient transfer coordination protocol in `Cycle00`. Field names and data structures align with [Input_Output_Schemas .py](../../Input_Output_Schemas%20.py), [functions.py](../functions.py), and [hospitals_db.py](../hospitals_db.py).
+This document defines the structured message schemas for the **TAHWIL** medical referral and patient transfer coordination protocol in `Cycle00`. Field names and data structures align with [Input_Output_Schemas .py](../data/Input_Output_Schemas%20.py), [functions.py](../tahwil/functions.py), and [hospitals_db.py](../tahwil/hospitals_db.py).
 
 ---
 
